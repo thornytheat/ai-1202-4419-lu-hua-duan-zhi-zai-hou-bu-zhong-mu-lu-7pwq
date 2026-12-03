@@ -58,3 +58,5 @@ class NurseryInboundChange:
     nursery_lot: str
     sequence: int
     entry: NurseryInboundEntry | None
+    group: str | None = None
+    links: tuple[str, ...] = ()

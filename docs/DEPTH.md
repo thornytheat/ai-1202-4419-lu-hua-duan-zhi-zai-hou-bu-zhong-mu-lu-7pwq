@@ -7,7 +7,7 @@
 | 模块 | 操作 | 对外入口 | 核心文件 | 测试 |
 |---|---|---|---|---|
 | M1 词典与上下文 | 输入“补植行道树”，查找当前有效叫法“绿化补种”并保留位置。 | lexicon | `src/nurseryrepair/planting_intent/contracts.py` `src/nurseryrepair/planting_intent/phrases.py` `src/nurseryrepair/planting_intent/service.py` | `tests/test_planting_intent.py` |
-| M2 目录增量与签发 | 苗圃发运核对员隔离坏行，签发或恢复灾后苗圃补种询单相关名册。 | stage、publish、restore | `src/nurseryrepair/nursery_inbound/contracts.py` `src/nurseryrepair/nursery_inbound/changes.py` `src/nurseryrepair/nursery_inbound/service.py` | `tests/test_nursery_inbound.py` |
+| M2 目录增量与签发 | 苗圃发运核对员隔离坏行，签发或恢复灾后苗圃补种询单相关名册；并发同版草稿按苗批合并，换批冲突给出影响范围并部分签发。 | stage、publish、restore | `src/nurseryrepair/nursery_inbound/contracts.py` `src/nurseryrepair/nursery_inbound/changes.py` `src/nurseryrepair/nursery_inbound/service.py` | `tests/test_nursery_inbound.py` `tests/test_issuance_conflicts.py` |
 | M3 准入和限制 | 灾后补植排除异地检疫未通过的苗木批次。窗口与限制版本按请求时刻读取。 | restrictions | `src/nurseryrepair/site_suitability/contracts.py` `src/nurseryrepair/site_suitability/eligibility.py` `src/nurseryrepair/site_suitability/service.py` | `tests/test_site_suitability.py` |
 | M4 候选发现 | 在可见条目上构建倒排表，结合当前业务的第二个候选来源。 | nursery | `src/nurseryrepair/sapling_lookup/contracts.py` `src/nurseryrepair/sapling_lookup/matching.py` `src/nurseryrepair/sapling_lookup/service.py` | `tests/test_sapling_lookup.py` |
 | M5 特征兼容 | 按采样和到达双时点读取可供株数，并提供明确的目录兜底。 | observations | `src/nurseryrepair/stock_maturities/contracts.py` `src/nurseryrepair/stock_maturities/history.py` `src/nurseryrepair/stock_maturities/service.py` | `tests/test_stock_maturities.py` |
@@ -28,5 +28,10 @@
 | TRAP-50 | 两个通道原始分数尺度不同 | 原始分值较大的路线盖过其他候选 | 按名次融合并用固定输入对账 | `src/nurseryrepair/sapling_lookup/matching.py` | `tests/test_sapling_lookup.py::TestRecall::test_reciprocal_rank_resists_raw_score_scale` |
 | TRAP-53 | 无关的长查询和当前请求混跑 | 跨请求状态影响当前分数 | 每个查询用自己的词集合与上下文 | `src/nurseryrepair/sapling_lookup/service.py` | `tests/test_sapling_lookup.py::TestRecall::test_prior_query_does_not_change_scores_for_current_request` |
 | TRAP-54 | 更新词典、目录或权限后继续使用旧回执 | 新版本仍返回旧候选或旧证据 | 为索引键和回执绑定上游版本 | `src/nurseryrepair/sourcing_list/audit.py` | `tests/test_sourcing_list.py::TestReceipt::test_stale_receipt_rejected_even_on_repeat` |
+| TRAP-55 | 两位审核员基于同一版草稿并发签发互不相干苗批 | 第二份按旧世代整稿 409，一边改动丢失 | 签发时按苗批 rebase，不相交意图叠加并各开一世代 | `src/nurseryrepair/nursery_inbound/service.py` `changes.py` | `tests/test_issuance_conflicts.py::TestConcurrentDisjointDrafts` |
+| TRAP-56 | 苗批已撤回后迟到的旧登记到达 | 并发 rebase 用旧 upsert 覆盖墓碑，苗批复现报价 | 比较双时点游标与墓碑状态，旧游标覆盖撤回判冲突并挂起 | `src/nurseryrepair/nursery_inbound/changes.py::classify_lot` | `tests/test_issuance_conflicts.py::TestWithdrawnBatchAndLateRecords` |
+| TRAP-57 | 签发网络重试或并发重复提交 | 重试新增目录版本或返回与首次不同的结果 | 首次答复持久化到 drafts.reply，重试原样回放且不 append | `src/nurseryrepair/storage.py` `nursery_inbound/service.py` | `tests/test_issuance_conflicts.py::TestPublishRetryIdempotency` |
+| TRAP-58 | 一张草稿含撤旧补新换批与别处可供苗，换批冲突 | 整稿退回耽误补种；拆开换批使同一份苗挂两次 | 换批为原子影响单元，冲突时整组挂起并报告受影响苗，无关苗部分提交 | `src/nurseryrepair/nursery_inbound/changes.py::describe_units/plan_publication` | `tests/test_issuance_conflicts.py::TestSwapConflictImpact` |
+| TRAP-59 | 部分签发后苗源检索与召回 | 索引或回执仍按旧目录召回，被挂起苗批进入报价 | 新目录世代进入检索指纹与回执绑定，端到端按新版目录召回 | `src/nurseryrepair/desk.py` `sapling_lookup/service.py` | `tests/test_issuance_conflicts.py::TestSearchFollowsIssuedEdition` |
 
 版本、金额和数量均以响应中的来源数据复核。单候选倒排分数与解析式对账，放大一路分数后名次融合结果须保持稳定。

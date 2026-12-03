@@ -76,7 +76,7 @@ CREATE TABLE IF NOT EXISTS edition_part (
 CREATE INDEX IF NOT EXISTS edition_validity ON edition_head(dataset,issued,ticket);
 CREATE TABLE IF NOT EXISTS drafts (
     draft_id TEXT PRIMARY KEY, base INTEGER NOT NULL, body TEXT NOT NULL,
-    promoted INTEGER
+    promoted INTEGER, reply TEXT
 );
 CREATE TABLE IF NOT EXISTS receipts (
     principal TEXT NOT NULL, request_id TEXT NOT NULL, request_digest TEXT NOT NULL,
@@ -99,6 +99,10 @@ class NurseryLedger:
         try:
             connection.execute('PRAGMA journal_mode=WAL')
             connection.executescript(SCHEMA)
+            draft_columns = {row['name'] for row in connection.execute('PRAGMA table_info(drafts)')}
+            if 'reply' not in draft_columns:
+                # Databases created before publish replies were recorded keep working.
+                connection.execute('ALTER TABLE drafts ADD COLUMN reply TEXT')
         finally:
             connection.close()
 
@@ -179,10 +183,16 @@ class NurseryJournal:
         nursery_register_row = self.sql.execute('SELECT * FROM drafts WHERE draft_id=?', (seedling_reference,)).fetchone()
         if nursery_register_row is None:
             raise Problem('draft_missing', seedling_reference, 404)
-        return nursery_register_row['base'], json.loads(nursery_register_row['body']), nursery_register_row['promoted']
+        reply = nursery_register_row['reply']
+        return (nursery_register_row['base'], json.loads(nursery_register_row['body']),
+                nursery_register_row['promoted'], json.loads(reply) if reply else None)
 
-    def mark_promoted(self, seedling_reference, nursery_register_version):
-        self.sql.execute('UPDATE drafts SET promoted=? WHERE draft_id=?', (nursery_register_version, seedling_reference))
+    def mark_promoted(self, seedling_reference, nursery_register_version, reply=None):
+        if reply is None:
+            self.sql.execute('UPDATE drafts SET promoted=? WHERE draft_id=?', (nursery_register_version, seedling_reference))
+        else:
+            self.sql.execute('UPDATE drafts SET promoted=?, reply=? WHERE draft_id=?',
+                              (nursery_register_version, encoded(reply), seedling_reference))
 
     def receipt(self, allocator_principal, request_id):
         planting_request_terms = 'SELECT request_digest, result FROM receipts WHERE (principal, request_id) = (?, ?)'
